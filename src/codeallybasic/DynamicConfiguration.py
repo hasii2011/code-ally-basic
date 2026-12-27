@@ -11,6 +11,7 @@ from logging import Logger
 from logging import getLogger
 
 from dataclasses import dataclass
+from enum import Enum
 
 from configparser import ConfigParser
 from configparser import Interpolation
@@ -148,17 +149,21 @@ class DynamicConfiguration:
             result:           LookupResult     = self._lookupKey(searchKeyName=KeyName(key))
             valueDescription: ValueDescription = result.keyDescription
 
-            if valueDescription.enumUseValue is True:
-                valueStr: str = value.value
-                configParser.set(result.sectionName, key, valueStr)
-            elif valueDescription.enumUseName is True:
-                configParser.set(result.sectionName, key, value.name)
-            elif isinstance(value, list) is True:
-                configParser.set(result.sectionName, key, DynamicConfiguration.stringListToString(StringList(value)))
-            else:
-                configParser.set(result.sectionName, key, str(value))
-
+            configParser.set(result.sectionName, key, self._serialize(value, valueDescription))
             self.saveConfiguration()
+
+    @staticmethod
+    def _serialize(value: Any, description: ValueDescription) -> str:
+        """Use the same INI representation for defaults and later assignments."""
+        # Existing configurations may already supply a serialized enum default.
+        if isinstance(value, Enum):
+            if description.enumUseValue:
+                return str(value.value)
+            if description.enumUseName:
+                return value.name
+        if isinstance(value, list):
+            return DynamicConfiguration.stringListToString(StringList(value))
+        return str(value)
 
     @classmethod
     def stringToStringList(cls, string: str, delimiter: str = ',') -> StringList:
@@ -226,17 +231,8 @@ class DynamicConfiguration:
                 desc: ValueDescription = propertyDescriptions[propName]
                 self._logger.debug(f'{desc=}')
                 if self._configParser.has_option(sectionName, propName) is False:
-                    self._addMissingKey(sectionName=sectionName, preferenceName=propName, value=desc.defaultValue)
-
-    def _addMissingKey(self, sectionName: str, preferenceName: str, value: str | StringList):
-
-        if isinstance(value, list):
-            strValue: str = DynamicConfiguration.stringListToString(value)
-            self._configParser.set(sectionName, preferenceName, strValue)
-        else:
-            self._configParser.set(sectionName, preferenceName, value)
-
-        self.saveConfiguration()
+                    self._configParser.set(sectionName, propName, self._serialize(desc.defaultValue, desc))
+                    self.saveConfiguration()
 
     def _lookupKey(self, searchKeyName: KeyName) -> LookupResult:
         """
